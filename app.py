@@ -35,7 +35,11 @@ td{ padding:10px !important; border-bottom:1px solid #e2e8f0 !important; }
         print("Error inyectando estilo:", e)
     return resp
 app.secret_key = "validador-comercio-2026"
-DB = "validador.db"
+DATA_DIR = "/data" if __import__("os").path.exists("/data") else "."
+DB = __import__("os").path.join(DATA_DIR, "validador.db")
+# Migrar base vieja al disco la primera vez
+if DATA_DIR == "/data" and not __import__("os").path.exists(DB) and __import__("os").path.exists("validador.db"):
+    __import__("shutil").copy("validador.db", DB)
 API_URL = "http://didiosistemas.com.ar:8099/medicamentos"
 
 LABS_NOMBRES = ["microsules", "fabra", "vannier", "denver"]
