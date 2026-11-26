@@ -1,0 +1,5 @@
+Flask
+gunicorn
+fpdf2
+pandas
+requests
