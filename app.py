@@ -67,8 +67,27 @@ def init_db():
                  (numero INTEGER PRIMARY KEY AUTOINCREMENT, fecha_venta TEXT, dni TEXT, nombre TEXT,
                   matricula TEXT, fecha_prescripcion TEXT, troquel1 TEXT, prod1 TEXT, cant1 INTEGER, precio1 REAL,
                   troquel2 TEXT, prod2 TEXT, cant2 INTEGER, precio2 REAL,
-                  total REAL, comercio REAL, afiliado REAL, cobertura INTEGER)""")
+                  total REAL, comercio REAL, afiliado REAL, cobertura INTEGER, farmacia TEXT DEFAULT '')""")
+    # CAT: migracion Render - bases viejas sin farmacia
+    cols_aut = [r[1] for r in c.execute("PRAGMA table_info(autorizaciones)").fetchall()]
+    if "farmacia" not in cols_aut:
+        c.execute("ALTER TABLE autorizaciones ADD COLUMN farmacia TEXT DEFAULT ''")
+        print("🐱 CAT: columna farmacia agregada en Render")
     c.commit(); c.close()
+
+
+def _cat_migrar_farmacia():
+    try:
+        import sqlite3
+        con = sqlite3.connect("validador.db")
+        cols = [r[1] for r in con.execute("PRAGMA table_info(autorizaciones)")]
+        if "farmacia" not in cols:
+            con.execute("ALTER TABLE autorizaciones ADD COLUMN farmacia TEXT DEFAULT ''")
+            print("🐱 CAT: columna farmacia agregada")
+        con.commit()
+        con.close()
+    except Exception as e:
+        print(f"🐱 CAT MIGRACION FARMACIA FALLO: {e}")
 
 def normalizar(s):
     s = str(s or "").lower()
