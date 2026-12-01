@@ -822,8 +822,9 @@ except Exception as e:
 
 
 
+init_db() # CAT: que corra SIEMPRE, tambien con gunicorn en Render
+
 if __name__=="__main__":
-    init_db()
     app.run(debug=True, port=5000)
 
 
