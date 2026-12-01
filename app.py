@@ -116,8 +116,29 @@ def parse_fecha_ddmmaaaa(s):
 def login():
     if request.method=="POST":
         u=request.form.get("usuario"); p=request.form.get("clave")
+        # ===== CAT FIX LOGIN: primero miro la tabla usuarios =====
+        try:
+            _c = get_db()
+            _row = _c.execute("SELECT * FROM usuarios WHERE usuario=?", (u,)).fetchone()
+            _c.close()
+            if _row is not None:
+                from werkzeug.security import check_password_hash as _cph_login
+                if _row["estado"] == 1 and _cph_login(_row["clave"], p or ""):
+                    session["user"] = u
+                    session["usuario"] = u
+                    session["rol"] = _row["rol"]
+                    session["nombre"] = _row["nombre"]
+                    return redirect("/admin" if _row["rol"] == "admin" else "/autorizaciones")
+                else:
+                    flash("Usuario o clave incorrecta o usuario dado de baja")
+                    return render_template_string(LOGIN_HTML)
+        except Exception as _e:
+            print(f"🐱 CAT LOGIN FALLO, sigo con USUARIOS viejo: {_e}")
+        # ===== FIN CAT FIX LOGIN =====
         if u in USUARIOS and USUARIOS[u]==p:
             session["user"]=u
+            session["usuario"]=u
+            session["rol"]="admin" if u=="admin" else "farmacia"
             return redirect("/admin" if u=="admin" else "/autorizaciones")
         flash("Usuario o clave incorrecta")
     return render_template_string(LOGIN_HTML)
@@ -129,7 +150,7 @@ def salir():
 # ---------- ADMIN: AFILIADOS + EXCEL ----------
 @app.route("/admin", methods=["GET","POST"])
 def admin():
-    if session.get("user")!="admin": return redirect("/")
+    if not _cat_es_admin(): return redirect("/")
     c=get_db()
     if request.method=="POST" and "excel" in request.files:
         f=request.files["excel"]
@@ -177,7 +198,7 @@ def admin():
 # ---------- FARMACIA: AUTORIZACIONES ----------
 @app.route("/autorizaciones", methods=["GET","POST"])
 def autorizaciones():
-    if session.get("user")!="farmacia": return redirect("/")
+    if session.get("rol") not in ("farmacia", "admin") and session.get("user") not in ("farmacia", "admin"): return redirect("/")
     resultado=None; error=None; afiliado=None
     if request.method=="POST":
         dni=re.sub(r"\D","", request.form.get("dni",""))
@@ -230,12 +251,12 @@ def autorizaciones():
                     comercio=round(total*cobertura/100,2)
                     paga_afiliado=round(total-comercio,2)
                     cur=c.execute("""INSERT INTO autorizaciones
-                        (fecha_venta,dni,nombre,matricula,fecha_prescripcion,troquel1,prod1,cant1,precio1,troquel2,prod2,cant2,precio2,total,comercio,afiliado,cobertura)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (fecha_venta,dni,nombre,matricula,fecha_prescripcion,troquel1,prod1,cant1,precio1,troquel2,prod2,cant2,precio2,total,comercio,afiliado,cobertura,farmacia)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (hoy.strftime("%d/%m/%Y"),dni,af["nombre"],matricula,fecha_pres.strftime("%d/%m/%Y"),
                          items[0]["troquel"] if len(items)>0 else "", items[0]["prod"] if len(items)>0 else "", items[0]["cant"] if len(items)>0 else 0, items[0]["precio"] if len(items)>0 else 0,
                          items[1]["troquel"] if len(items)>1 else "", items[1]["prod"] if len(items)>1 else "", items[1]["cant"] if len(items)>1 else 0, items[1]["precio"] if len(items)>1 else 0,
-                         total,comercio,paga_afiliado,cobertura))
+                         total,comercio,paga_afiliado,cobertura,session.get('user','')))
                     c.commit()
                     numero=cur.lastrowid
                     resultado={"numero":numero,"afiliado":dict(af),"matricula":matricula,"fecha_pres":fecha_pres.strftime("%d/%m/%Y"),"fecha_venta":hoy.strftime("%d/%m/%Y"),"items":items,"total":total,"comercio":comercio,"paga":paga_afiliado,"cobertura":cobertura}
@@ -287,7 +308,6 @@ LOGIN_HTML="""
 <h2>Validador Comercio</h2>
 {% with m=get_flashed_messages() %}{% for x in m %}<p style='color:red'>{{x}}</p>{% endfor %}{% endwith %}
 <form method='post'>Usuario: <input name='usuario' value='farmacia'><br>Clave: <input type='password' name='clave' value='farmacia123'><br><button>Entrar</button></form>
-<p>Admin: admin / admin123 | Farmacia: farmacia / farmacia123</p>
 """
 ADMIN_HTML="""
 <h2>Admin - Afiliados</h2><a href='/salir'>Salir</a>
@@ -378,7 +398,9 @@ def asegurar_columnas_liquidacion():
 
 def _check_farmacia():
     from flask import session as _s
-    return _s.get("user") in ("farmacia", "admin")
+    # ARREGLADO: chequea ROL tambien, no solo el nombre de usuario
+    # Asi farmatotal (rol=farmacia) tambien pasa
+    return _s.get("user") in ("farmacia", "admin") or _s.get("rol") in ("farmacia", "admin")
 
 
 @app.route("/liquidacion")
@@ -388,7 +410,11 @@ def liquidacion():
     asegurar_columnas_liquidacion()
     asegurar_columna_anulada()
     con = _db_liq()
-    rows = con.execute("SELECT * FROM autorizaciones WHERE (liquidada=0 OR liquidada IS NULL) AND (anulada=0 OR anulada IS NULL) ORDER BY numero").fetchall()
+    usuario_actual = session.get("user","")
+    if usuario_actual == "admin":
+        rows = con.execute("SELECT * FROM autorizaciones WHERE (liquidada=0 OR liquidada IS NULL) AND (anulada=0 OR anulada IS NULL) ORDER BY numero").fetchall()
+    else:
+        rows = con.execute("SELECT * FROM autorizaciones WHERE (liquidada=0 OR liquidada IS NULL) AND (anulada=0 OR anulada IS NULL) AND farmacia=? ORDER BY numero", (usuario_actual,)).fetchall()
     con.close()
     def _tot(r, idx):
         try: return float(r[idx] or 0)
@@ -468,7 +494,11 @@ def liquidacion_historial():
         return redirect("/")
     asegurar_columnas_liquidacion()
     con = _db_liq()
-    rows = con.execute("SELECT * FROM autorizaciones WHERE liquidada=1 ORDER BY nro_liquidacion DESC, numero DESC").fetchall()
+    usuario_actual = session.get("user","")
+    if usuario_actual == "admin":
+        rows = con.execute("SELECT * FROM autorizaciones WHERE liquidada=1 ORDER BY nro_liquidacion DESC, numero DESC").fetchall()
+    else:
+        rows = con.execute("SELECT * FROM autorizaciones WHERE liquidada=1 AND farmacia=? ORDER BY nro_liquidacion DESC, numero DESC", (usuario_actual,)).fetchall()
     con.close()
     html = f"<h1>Historial Liquidaciones - {len(rows)} ya liquidadas (NO se pueden volver a liquidar)</h1><table border=1 cellpadding=8><tr><th>Nro</th><th>Nro Liq.</th><th>Fecha Liq.</th><th>DNI</th><th>Nombre</th><th>Total</th><th>Comercio</th></tr>"
     for r in rows:
@@ -593,11 +623,11 @@ def inyectar_navbar(resp):
 .navbar-andes .logo{ font-weight:900; font-size:16px; margin-right:8px; color:#fff; }
 .navbar-andes .salir{ margin-left:auto; background:#fff !important; color:#0f766e !important; }
 </style><div class="navbar-andes"><!-- NAVBAR-V2 -->
-<span class="logo">Validador Comercio</span>
+<span class="logo" style="display:inline-flex;align-items:center;gap:8px;background:#fff;padding:3px 10px 3px 4px;border-radius:20px;"><img src="/logo.png" style="height:30px;width:30px;object-fit:contain;border-radius:50%;"> <span style="color:#0f766e;font-weight:800;">Coqsa - Comercio</span></span> <span style="color:#fff;font-weight:700;">Validador</span>
 <a href="/autorizaciones">Farmacia / Autorizaciones</a>
 <a href="/autorizacion/buscar">Consultar Autorizacion</a><a href="/liquidacion">Liquidaciones</a>
 <a href="/liquidacion/historial">Historial Liquidadas</a>
-<a href="/salir" class="salir">Salir</a>
+<!-- Salir duplicado sacado -->
 </div>""".encode("utf-8")
                 if b"<body" in data:
                     data = re.sub(br"<body[^>]*>", lambda m: m.group(0) + nav, data, count=1)
@@ -608,9 +638,194 @@ def inyectar_navbar(resp):
         print("Error navbar:", e)
     return resp
 
+
+# ===== PARCHES MOVIDOS ANTES DE app.run() =====
+
+
+
+# ===== CAT FIX SESION =====
+def _cat_es_admin():
+    # Reviso todas las formas posibles en que tu login puede guardar el rol
+    for k in ("rol", "role", "tipo", "user_role", "perfil", "tipo_usuario"):
+        v = str(session.get(k) or "").strip().lower()
+        if v in ("admin", "administrador", "administrator", "admins"):
+            return True
+    # Si el usuario logueado es "admin", tambien es admin
+    if str(session.get("usuario") or session.get("user") or session.get("username") or "").strip().lower() == "admin":
+        return True
+    if session.get("admin") is True or session.get("es_admin") is True:
+        return True
+    return False
+# ===== FIN CAT FIX SESION =====
+
+
+
+
+
+
+# ===== CAT LOGO COQSA =====
+@app.route("/logo.png")
+def _cat_logo():
+    from flask import send_from_directory
+    return send_from_directory("static", "logo.png")
+
+@app.after_request
+def _cat_logo_inject_APAGADO(resp):
+    try:
+        # SOLO si esta logueado, NUNCA en el login
+        if not session.get("user"):
+            return resp
+        if resp.content_type and "text/html" in resp.content_type:
+            html = resp.get_data(as_text=True)
+            if '/logo.png' in html:
+                return resp
+            # Lo pongo ABAJO de la barra verde, con margen, y chiquito
+            logo_html = '<!-- LOGO FLOTANTE APAGADO --><div style="display:none;margin:70px 0 0 15px;"><div style="display:inline-flex;align-items:center;gap:8px;background:#fff;padding:4px 10px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);"><img src="/logo.png" style="height:28px;width:auto;"><span style="font-weight:800;color:#0f766e;font-family:system-ui;font-size:14px;">Coqsa - Comercio</span></div></div>'
+            if "<body" in html:
+                html = re.sub(r"(<body[^>]*>)", r"\1" + logo_html, html, count=1)
+            else:
+                html = logo_html + html
+            resp.set_data(html)
+    except Exception as e:
+        print(f"🐱 CAT LOGO FALLO: {e}")
+    return resp
+# ===== FIN CAT LOGO COQSA =====
+
+# ===== CAT USUARIO RINCON =====
+@app.after_request
+def _cat_rincon_usuario(resp):
+    try:
+        if session.get("user") and resp.content_type and "text/html" in resp.content_type:
+            u = session.get("user") or session.get("usuario") or ""
+            r = session.get("rol") or ("admin" if u == "admin" else "farmacia")
+            n = session.get("nombre") or u
+            badge = f'<div style="position:fixed;top:8px;right:10px;z-index:9999;background:#0f766e;color:#fff;padding:6px 12px;border-radius:20px;font-size:13px;font-family:system-ui;box-shadow:0 2px 8px rgba(0,0,0,.2);">👤 {n} <span style="opacity:.8">({r})</span> &nbsp;<a href="/salir" style="color:#fff;font-weight:700;text-decoration:none;">Salir ✕</a></div>'
+            html = resp.get_data(as_text=True)
+            if "</body>" in html:
+                html = html.replace("</body>", badge + "</body>", 1)
+            else:
+                html = html + badge
+            resp.set_data(html)
+    except Exception as e:
+        print(f"🐱 CAT RINCON FALLO: {e}")
+    return resp
+# ===== FIN CAT USUARIO RINCON =====
+
+# ===== CAT USUARIOS FINAL =====
+print("🐱 CAT USUARIOS FINAL CARGADO")
+try:
+    from werkzeug.security import generate_password_hash as _gph_cat, check_password_hash as _cph_cat
+    def _catfinal_asegurar():
+        c = get_db()
+        c.execute("""CREATE TABLE IF NOT EXISTS usuarios
+                     (usuario TEXT PRIMARY KEY, clave TEXT, rol TEXT DEFAULT 'farmacia',
+                      nombre TEXT DEFAULT '', estado INTEGER DEFAULT 1, fecha_baja TEXT DEFAULT '')""")
+        c.commit()
+        n = c.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
+        if n == 0:
+            c.execute("INSERT INTO usuarios VALUES (?,?,?,?,?,?)", ("admin", _gph_cat("admin123"), "admin", "Administrador", 1, ""))
+            c.execute("INSERT INTO usuarios VALUES (?,?,?,?,?,?)", ("farmacia", _gph_cat("farmacia123"), "farmacia", "Farmacia", 1, ""))
+            c.commit(); print("🐱 CAT FINAL: cree admin/admin123 y farmacia/farmacia123")
+        c.close()
+    _CATFINAL_HTML = """
+    <h2>ABM Usuarios - Comercio</h2>
+    <a href='/admin'>Afiliados</a> | <a href='/usuarios'>Usuarios</a> | <a href='/salir'>Salir</a>
+    {% with m=get_flashed_messages() %}{% for x in m %}<p style='color:green;font-weight:bold'>{{x}}</p>{% endfor %}{% endwith %}
+    <form method='post'><h3>Crear usuario nuevo</h3>
+    Usuario: <input name='usuario' required><br>
+    Nombre: <input name='nombre' required><br>
+    Clave: <input type='password' name='clave' required><br>
+    Rol: <select name='rol'><option value='farmacia'>Farmacia</option><option value='admin'>Admin</option></select><br>
+    <button>Crear usuario</button></form>
+    <table border=1><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th>Acciones</th></tr>
+    {% for u in usuarios %}<tr><td>{{u['usuario']}}</td><td>{{u['nombre']}}</td><td>{{u['rol']}}</td>
+    <td>{{'ACTIVO' if u['estado']==1 else 'BAJA'}}</td><td>
+    {% if u['usuario'] != 'admin' %}
+      {% if u['estado']==1 %}<form method='post' action='/usuarios/baja/{{u['usuario']}}' style='display:inline'><button>Dar de baja</button></form>
+      {% else %}<form method='post' action='/usuarios/reactivar/{{u['usuario']}}' style='display:inline'><button>Reactivar</button></form>{% endif %}
+      <form method='post' action='/usuarios/clave/{{u['usuario']}}' style='display:inline'>Nueva clave: <input type='password' name='nueva_clave' required><button>Cambiar clave</button></form>
+    {% else %}<i>Admin principal</i>{% endif %}</td></tr>{% endfor %}</table>
+    """
+    @app.route("/usuarios", methods=["GET","POST"])
+    def _catfinal_usuarios():
+        print(f'🐱 CAT DEBUG SESION en /usuarios: {dict(session)} -> es_admin={_cat_es_admin()}')  # CAT DEBUG SESION
+        if not _cat_es_admin(): return redirect("/")
+        _catfinal_asegurar()
+        if request.method == "POST":
+            u = (request.form.get("usuario") or "").strip().lower()
+            nombre = (request.form.get("nombre") or "").strip()
+            clave = request.form.get("clave") or ""
+            rol = request.form.get("rol") or "farmacia"
+            c = get_db()
+            if c.execute("SELECT usuario FROM usuarios WHERE usuario=?", (u,)).fetchone():
+                flash(f"Ya existe {u}")
+            else:
+                c.execute("INSERT INTO usuarios VALUES (?,?,?,?,?,?)", (u, _gph_cat(clave), rol, nombre, 1, ""))
+                c.commit(); flash(f"Usuario {u} creado ✅")
+            c.close()
+            return redirect("/usuarios")
+        c = get_db(); lista = c.execute("SELECT * FROM usuarios ORDER BY rol DESC, usuario").fetchall(); c.close()
+        return render_template_string(_CATFINAL_HTML, usuarios=lista)
+    @app.route("/usuarios/baja/<usuario>", methods=["POST"])
+    def _catfinal_baja(usuario):
+        if not _cat_es_admin() or usuario == "admin": return redirect("/usuarios")
+        c = get_db(); c.execute("UPDATE usuarios SET estado=2, fecha_baja=? WHERE usuario=?", (date.today().strftime("%d/%m/%Y"), usuario)); c.commit(); c.close()
+        flash(f"{usuario} dado de baja"); return redirect("/usuarios")
+    @app.route("/usuarios/reactivar/<usuario>", methods=["POST"])
+    def _catfinal_reactivar(usuario):
+        if not _cat_es_admin(): return redirect("/usuarios")
+        c = get_db(); c.execute("UPDATE usuarios SET estado=1, fecha_baja='' WHERE usuario=?", (usuario,)); c.commit(); c.close()
+        flash(f"{usuario} reactivado ✅"); return redirect("/usuarios")
+    @app.route("/usuarios/clave/<usuario>", methods=["POST"])
+    def _catfinal_clave(usuario):
+        if not _cat_es_admin(): return redirect("/usuarios")
+        nueva = request.form.get("nueva_clave") or ""
+        if nueva:
+            c = get_db(); c.execute("UPDATE usuarios SET clave=? WHERE usuario=?", (_gph_cat(nueva), usuario)); c.commit(); c.close()
+            flash(f"Clave de {usuario} actualizada ✅")
+        return redirect("/usuarios")
+    @app.after_request
+    def _catfinal_boton(resp):
+        try:
+            if request.path == "/admin" and resp.content_type and "text/html" in resp.content_type:
+                html = resp.get_data(as_text=True)
+                if "/usuarios" not in html and "Admin - Afiliados" in html:
+                    html = html.replace("Admin - Afiliados</h2>", "Admin - Afiliados</h2><p><a href='/admin' style='background:#0f766e;color:white;padding:8px 16px;border-radius:8px;text-decoration:none;font-weight:bold'>Afiliados</a> <a href='/usuarios' style='background:#7c3aed;color:white;padding:8px 16px;border-radius:8px;text-decoration:none;font-weight:bold'>👥 Usuarios</a></p>", 1)
+                    resp.set_data(html)
+        except Exception as e:
+            print(f"🐱 CAT FINAL BOTON FALLO: {e}")
+        return resp
+    print("🐱 CAT FINAL: RUTA /usuarios REGISTRADA ✅")
+except Exception as e:
+    print(f"🐱 CAT FINAL FALLO: {e}")
+    import traceback; traceback.print_exc()
+# ===== FIN CAT USUARIOS FINAL =====
+
+
+
 if __name__=="__main__":
     init_db()
     app.run(debug=True, port=5000)
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port)
+
+
+
+
+
+# ===== CAT MEJORAR BARRA VERDE =====
+@app.after_request
+def _cat_mejorar_barra_APAGADO(resp):
+    try:
+        if resp.content_type and "text/html" in resp.content_type:
+            html = resp.get_data(as_text=True)
+            if "Validador Comercio" in html and "logo-barra" not in html:
+                logo_barra = '<span class="logo-barra" style="display:inline-flex;align-items:center;gap:8px;background:#fff;padding:3px 10px 3px 4px;border-radius:20px;margin-right:12px;vertical-align:middle;"><img src="/logo.png" style="height:30px;width:30px;object-fit:contain;border-radius:50%;"> <span style="color:#0f766e;font-weight:800;font-size:14px;">Coqsa - Comercio</span></span><span style="font-weight:700;">Validador Comercio</span>'
+                html = html.replace("Validador Comercio", logo_barra, 1)
+                # Saco el Salir suelto abajo del titulo
+                html = re.sub(r'<a[^>]*href="/salir"[^>]*>\s*Salir\s*</a>', '', html, count=1, flags=re.IGNORECASE) if html.count('/salir') > 2 else html
+                # Si hay un Salir suelto en una linea sola (no dentro de la barra), lo saco
+                html = re.sub(r'\n\s*Salir\s*\n', '\n', html, count=1)
+                resp.set_data(html)
+    except Exception as e:
+        print(f"🐱 CAT BARRA FALLO: {e}")
+    return resp
+# ===== FIN CAT MEJORAR BARRA VERDE =====
