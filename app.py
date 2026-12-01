@@ -849,3 +849,41 @@ def _cat_mejorar_barra_APAGADO(resp):
         print(f"🐱 CAT BARRA FALLO: {e}")
     return resp
 # ===== FIN CAT MEJORAR BARRA VERDE =====
+
+
+# ===== CAT ESCOBITA - limpia campo y deja cursor ahi =====
+@app.after_request
+def _cat_escobita(resp):
+    try:
+        if "text/html" in resp.content_type:
+            data = resp.get_data()
+            if b"_cat_escobita_js" not in data:
+                js = b"""<script id="_cat_escobita_js">
+document.addEventListener("DOMContentLoaded", function(){
+  document.querySelectorAll('input[type="text"], input[type="number"], input[type="tel"], input[type="date"], input:not([type])').forEach(function(inp){
+    if(inp.dataset.escobita) return;
+    inp.dataset.escobita = "1";
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "\uD83E\uDDF9";
+    b.title = "Limpiar campo";
+    b.style.cssText = "border:none;background:transparent;cursor:pointer;font-size:18px;margin-left:4px;padding:2px 4px;vertical-align:middle;";
+    b.onclick = function(e){
+      e.preventDefault(); e.stopPropagation();
+      inp.value = "";
+      inp.focus();
+      inp.dispatchEvent(new Event("input", {bubbles:true}));
+      inp.dispatchEvent(new Event("change", {bubbles:true}));
+    };
+    inp.after(b);
+  });
+});
+</script>"""
+                if b"</body>" in data:
+                    data = data.replace(b"</body>", js + b"</body>")
+                else:
+                    data = data + js
+                resp.set_data(data)
+    except Exception as e:
+        print("escobita error", e)
+    return resp
