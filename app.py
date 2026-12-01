@@ -822,10 +822,7 @@ except Exception as e:
 
 
 
-init_db() # CAT: que corra SIEMPRE, tambien con gunicorn en Render
-
-if __name__=="__main__":
-    app.run(debug=True, port=5000)
+# CAT: app.run movido al final
 
 
 
@@ -887,3 +884,9 @@ document.addEventListener("DOMContentLoaded", function(){
     except Exception as e:
         print("escobita error", e)
     return resp
+
+
+# ===== CAT RUN AL FINAL - para que se registre TODO antes =====
+if __name__=="__main__":
+    init_db()
+    app.run(debug=True, port=5000)
