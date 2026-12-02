@@ -244,6 +244,22 @@ def admin():
     return render_template_string(ADMIN_HTML, afiliados=afiliados)
 
 # ---------- FARMACIA: AUTORIZACIONES ----------
+def _parse_precio_arg(v):
+    """API ya viene en pesos, NUNCA dividir por 100."""
+    if v is None or v == "":
+        return 0.0
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().replace("$", "").replace(" ", "").replace("\u00a0", "")
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        return float(s)
+    except:
+        return 0.0
+
 @app.route("/autorizaciones", methods=["GET","POST"])
 def autorizaciones():
     if session.get("rol") not in ("farmacia", "admin") and session.get("user") not in ("farmacia", "admin"): return redirect("/")
@@ -284,9 +300,7 @@ def autorizaciones():
                 if not lab_permitido(med.get("laboratorio",""), med.get("cod_laboratorio")):
                     error=f"Troquel {i}: Laboratorio no autorizado ({med.get('laboratorio')}). Solo Microsules, Fabra, Vannier, Denver"; break
                 try:
-                    precio = float(str(med.get("precio","0")).replace(",","."))
-                    if precio >= 1000:
-                        precio = round(precio/100, 2)
+                    precio = _parse_precio_arg(med.get("precio","0"))
                 except: precio=0
                 subtotal=precio*cant
                 total+=subtotal
@@ -359,7 +373,7 @@ def api_medicamento(troquel):
     if not med: return {"ok": False, "msg": "Troquel no encontrado en API"}
     if not lab_permitido(med.get("laboratorio",""), med.get("cod_laboratorio")):
         return {"ok": False, "msg": f"Laboratorio no autorizado: {med.get('laboratorio')}"}
-    return {"ok": True, "producto": med.get("producto"), "presentacion": med.get("presentacion"), "laboratorio": med.get("laboratorio"), "precio": round(float(str(med.get("precio","0")).replace(",","."))/100,2) if float(str(med.get("precio","0")).replace(",",".")) >= 1000 else float(str(med.get("precio","0")).replace(",","."))}
+    return {"ok": True, "producto": med.get("producto"), "presentacion": med.get("presentacion"), "laboratorio": med.get("laboratorio"), "precio": _parse_precio_arg(med.get("precio","0"))}
 # ---------- HTML ----------
 
 LOGIN_HTML="""
