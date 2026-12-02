@@ -6,13 +6,6 @@ import pandas as pd
 
 app = Flask(__name__)
 
-# Init al importar para que funcione con gunicorn en Render
-try:
-    with app.app_context():
-        init_db()
-    print('INIT_DB OK en import')
-except Exception as e:
-    print('INIT_DB ERROR en import:', e)
 
 # ===== PARCHE 11 ESTILO - inyecta CSS en TODAS las paginas =====
 @app.after_request
@@ -1268,3 +1261,11 @@ def consulta_recetas():
 if __name__=="__main__":
     init_db()
     app.run(debug=True, port=5000)
+
+# Init al importar para que funcione con gunicorn en Render - AL FINAL
+try:
+    with app.app_context():
+        init_db()
+    print('INIT_DB OK en import final')
+except Exception as e:
+    print('INIT_DB ERROR en import final:', e)
