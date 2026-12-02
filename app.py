@@ -291,7 +291,17 @@ def autorizaciones():
 def pdf(numero):
     c=get_db(); a=c.execute("SELECT * FROM autorizaciones WHERE numero=?", (numero,)).fetchone(); c.close()
     if not a: return "No encontrada",404
-    pdf=FPDF(); pdf.add_page(); pdf.set_font("Arial","B",16)
+    # cat-fix-logo-pdf
+    import os
+    pdf=FPDF(); pdf.add_page()
+    _logo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "logo.png")
+    try:
+        if os.path.exists(_logo):
+            pdf.image(_logo, x=10, y=8, w=42)
+    except Exception as e:
+        print("logo pdf:", e)
+    pdf.set_y(32)
+    pdf.set_font("Arial","B",16)
     pdf.cell(0,10,"VALIDADOR COMERCIO - AUTORIZACION",ln=True,align="C")
     pdf.set_font("Arial","",11)
     pdf.cell(0,8,f"Autorizacion Nro: {a['numero']:06d}",ln=True)
@@ -353,11 +363,44 @@ Troquel 2: <input id='troquel2' name='troquel2' placeholder='4309843'> Cant: <se
 <button>VALIDAR</button>
 </form>
 {% if resultado %}
-<hr><h3 style='color:green'>AUTORIZADO Nro {{'%06d'|format(resultado.numero)}}</h3>
-<p>{{resultado.afiliado.nombre}} - DNI {{resultado.afiliado.documento}} - Cobertura {{resultado.cobertura}}%</p>
-{% for it in resultado['items'] %}<p>{{it.troquel}} - {{it.prod}} ({{it.lab}}) x {{it.cant}} = ${{'%.2f'|format(it.subtotal)}}</p>{% endfor %}
-<p><b>Total Precio: ${{'%.2f'|format(resultado.total)}}</b><br>Comercio: ${{'%.2f'|format(resultado.comercio)}}<br>Afiliado: ${{'%.2f'|format(resultado.paga)}}</p>
-<a href='/pdf/{{resultado.numero}}'>Descargar PDF</a>
+<!-- cat-popup-autorizacion -->
+<style>/* cat-fix-popup-zindex */
+header, .topbar, nav, .navbar { z-index: 1 !important; }
+#popup-aut { z-index: 999999 !important; }
+#popup-aut > div { position: relative; z-index: 2; }
+</style>
+<div id="popup-aut" style="position:fixed;inset:0;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;z-index:999999;padding:15px">
+  <div style="background:#fff;width:100%;max-width:520px;border-radius:16px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.35);font-family:system-ui,Arial">
+    <div style="background:#16a34a;color:#fff;padding:22px 20px 18px;text-align:center;position:relative;z-index:3">
+      <div style="font-size:28px">✅</div>
+      <div style="font-size:22px;font-weight:800">Autorización Nro {{'%06d'|format(resultado.numero)}}</div>
+      <div style="opacity:0.9;font-size:13px;margin-top:4px">Autorización aprobada - Validador Comercio</div>
+    </div>
+    <div style="padding:20px">
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;margin-bottom:14px">
+        <div style="font-weight:700;font-size:16px">{{resultado.afiliado.nombre}}</div>
+        <div style="color:#475569;font-size:14px">DNI {{resultado.afiliado.documento}} - Cobertura {{resultado.cobertura}}%</div>
+      </div>
+      <div style="font-weight:700;margin-bottom:8px">Detalle</div>
+      {% for it in resultado['items'] %}
+      <div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #e2e8f0;font-size:14px">
+        <span>{{it.troquel}} - {{it.prod}} ({{it.lab}}) x {{it.cant}}</span>
+        <b>${{'%.2f'|format(it.subtotal)}}</b>
+      </div>
+      {% endfor %}
+      <div style="margin-top:14px;background:#f8fafc;border-radius:12px;padding:12px 14px;font-size:15px;line-height:1.8">
+        <div style="display:flex;justify-content:space-between"><span><b>Total Precio:</b></span><b>${{'%.2f'|format(resultado.total)}}</b></div>
+        <div style="display:flex;justify-content:space-between"><span>Cubre Comercio:</span><span>${{'%.2f'|format(resultado.comercio)}}</span></div>
+        <div style="display:flex;justify-content:space-between;border-top:1px solid #e2e8f0;margin-top:6px;padding-top:6px"><span><b>Paga afiliado:</b></span><b style="color:#16a34a;font-size:18px">${{'%.2f'|format(resultado.paga)}}</b></div>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:18px">
+        <a href='/pdf/{{resultado.numero}}' style="flex:1;text-align:center;background:#16a34a;color:#fff;padding:12px;border-radius:10px;text-decoration:none;font-weight:700">📄 Descargar PDF</a>
+        <a href='/autorizaciones' style="flex:1;text-align:center;background:#0f172a;color:#fff;padding:12px;border-radius:10px;text-decoration:none;font-weight:700">Nueva validación</a>
+      </div>
+      <button onclick="document.getElementById('popup-aut').style.display='none'" style="width:100%;margin-top:10px;background:#fff;border:1px solid #cbd5e1;padding:10px;border-radius:10px;cursor:pointer">Cerrar</button>
+    </div>
+  </div>
+</div>
 {% endif %}
 <script>
 async function buscarAfiliado(){
@@ -426,6 +469,51 @@ def _check_farmacia():
     return _s.get("user") in ("farmacia", "admin") or _s.get("rol") in ("farmacia", "admin")
 
 
+
+# cat-liquidacion-mensual - helpers mes
+def _mes_de_fecha(f):
+    # Acepta YYYY-MM-DD, DD/MM/YYYY, YYYY/MM/DD -> devuelve MM-AAAA o ""
+    try:
+        s = str(f or "").strip()
+        if not s: return ""
+        if "/" in s:
+            partes = s.split("/")
+            if len(partes[0])==4: # YYYY/MM/DD
+                return f"{partes[1].zfill(2)}-{partes[0]}"
+            else: # DD/MM/YYYY
+                return f"{partes[1].zfill(2)}-{partes[2]}"
+        else: # YYYY-MM-DD
+            partes = s.split("-")
+            return f"{partes[1].zfill(2)}-{partes[0]}"
+    except:
+        return ""
+
+def _mes_actual_str():
+    from datetime import date
+    hoy = date.today()
+    return f"{hoy.month:02d}-{hoy.year}"
+
+def _mes_anterior_str():
+    from datetime import date
+    hoy = date.today()
+    if hoy.month == 1:
+        return f"12-{hoy.year-1}"
+    return f"{hoy.month-1:02d}-{hoy.year}"
+
+def _meses_pendientes(rows):
+    # rows: r[1] = fecha venta, devuelve dict mes -> cantidad, ordenado
+    d = {}
+    for r in rows:
+        m = _mes_de_fecha(r[1] if len(r)>1 else "")
+        if m: d[m] = d.get(m, 0) + 1
+    # Ordenar por anio-mes
+    def _key(mm):
+        try:
+            mes, anio = mm.split("-")
+            return (int(anio), int(mes))
+        except: return (0,0)
+    return sorted(d.items(), key=lambda x: _key(x[0]))
+
 @app.route("/liquidacion")
 def liquidacion():
     if not _check_farmacia():
@@ -444,11 +532,56 @@ def liquidacion():
         except: return 0
     total = sum([_tot(r, 14) for r in rows])
     total_com = sum([_tot(r, 15) for r in rows])
-    html = f"<h1>LIQUIDACION - Pendientes</h1><p><b>{len(rows)} recetas pendientes</b> | Total: ${total:.2f} | A cobrar Comercio: ${total_com:.2f}</p><p style='color:red'><b>Destilda las que se PERDIERON o tienen DEFECTO DE AUDITORIA (ej: sin troquel fisico). Esas NO se liquidan y quedan pendientes.</b></p>"
+    # cat-liquidacion-mensual - filtrado por mes
+    from flask import request as _rqm
+    _mes_actual = _mes_actual_str()
+    _mes_ant = _mes_anterior_str()
+    _todos_meses = _meses_pendientes(rows)
+    _meses_cerrados = [(m,c) for m,c in _todos_meses if m != _mes_actual]
+    _mes_pedido = (_rqm.args.get("mes") or _rqm.form.get("mes") or _mes_ant).strip()
+    # Si pide mes actual, lo bloqueamos y volvemos al anterior si hay
+    _bloqueado = False
+    if _mes_pedido == _mes_actual:
+        _bloqueado = True
+    # Si no hay mes cerrado, por defecto mostrar aviso
+    if not _meses_cerrados:
+        _mes_sel = _mes_actual
+        _bloqueado = True
+    else:
+        _mes_sel = _mes_pedido if _mes_pedido in [m for m,c in _meses_cerrados] else _meses_cerrados[-1][0]
+        if _mes_pedido == _mes_actual:
+            _bloqueado = True
+            _mes_sel = _meses_cerrados[-1][0]
+    # cat-fix-sin-mes-cerrado: si no hay mes cerrado, no mostrar nada
+    if not _meses_cerrados:
+        rows = []
+        _mes_sel = 'SIN MES CERRADO'
+        _aviso = '<p style="color:green"><b>No hay mes cerrado pendiente para liquidar. Diciembre 2026 se liquida en enero.</b></p>'
+    # Filtrar rows solo del mes seleccionado (si no bloqueado)
+    if not _bloqueado or True:
+        rows = [r for r in rows if _mes_de_fecha(r[1] if len(r)>1 else "") == _mes_sel]
+    # Selector HTML
+    _opts = ""
+    for _m,_c in _todos_meses:
+        _sel = "selected" if _m == _mes_sel else ""
+        if _m == _mes_actual:
+            _opts += f"<option value='{_m}' {_sel} disabled>{_m} ({_c} pendientes) - MES EN CURSO, NO SE PUEDE LIQUIDAR</option>"
+        else:
+            _opts += f"<option value='{_m}' {_sel}>{_m} ({_c} pendientes)</option>"
+    _selector = f"<form method='GET' style='margin:10px 0'><label><b>Mes a liquidar:</b></label> <select name='mes' onchange='this.form.submit()'>{_opts}</select> <span style='color:#666'>Solo meses cerrados. El mes en curso no se puede liquidar.</span></form>"
+    # Si intentaron entrar al mes actual, aviso
+    _aviso = ""
+    if _bloqueado and _mes_pedido == _mes_actual:
+        _aviso = f"<p style='color:red'><b>El mes {_mes_actual} todavia esta abierto. Se liquida el mes que viene. Te muestro {_mes_sel}.</b></p>"
+    # Guardamos mes_sel para el form de PDF/Excel via hidden input mas abajo - lo metemos en html
+    try: total = sum([_tot(r, 14) for r in rows]); total_com = sum([_tot(r, 15) for r in rows])
+    except: total = sum([float(r[14] or 0) for r in rows]); total_com = sum([float(r[15] or 0) for r in rows])
+    html = f"<h1>LIQUIDACION - Pendientes</h1><p><b>Liquidacion: {_mes_sel}</b></p>{_aviso}{_selector}<p><b>{len(rows)} recetas pendientes</b> | Total: ${total:.2f} | A cobrar Comercio: ${total_com:.2f}</p><p style='color:red'><b>Destilda las que se PERDIERON o tienen DEFECTO DE AUDITORIA (ej: sin troquel fisico). Esas NO se liquidan y quedan pendientes.</b></p>"
     html += '<form method="POST" action="/liquidacion/pdf" id="formLiq">'
-    html += "<table border=1 cellpadding=8><tr><th><input type='checkbox' id='todos' checked onclick='document.querySelectorAll(\".chk\").forEach(c=>c.checked=this.checked)'> TODO</th><th>Nro</th><th>Fecha</th><th>DNI</th><th>Nombre</th><th>Troquel 1</th><th>Troquel 2</th><th>Total</th><th>Comercio</th></tr>"
+    html += f"<input type='hidden' name='mes' value='{_mes_sel}'>"
+    html += "<table border=1 cellpadding=8><tr><th><input type='checkbox' id='todos' checked onclick='document.querySelectorAll(\".chk\").forEach(c=>c.checked=this.checked)'> TODO</th><th>Nro</th><th>Fecha</th><th>DNI</th><th>Nombre</th><th>Troquel 1</th><th>Cant 1</th><th>Troquel 2</th><th>Cant 2</th><th>Total</th><th>Comercio</th></tr>"
     for r in rows:
-        html += f"<tr><td><input type='checkbox' class='chk' name='sel' value='{r[0]}' checked></td><td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td>{r[6] if len(r)>6 else ''}</td><td>{r[10] if len(r)>10 else ''}</td><td>${_tot(r,14):.2f}</td><td>${_tot(r,15):.2f}</td></tr>"
+        html += f"<tr><td><input type='checkbox' class='chk' name='sel' value='{r[0]}' checked></td><td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td>{r[6] if len(r)>6 else ''}</td><td>{r[8] if len(r)>8 else ''}</td><td>{r[10] if len(r)>10 else ''}</td><td>{r[12] if (len(r)>12 and r[10]) else ''}</td><td>${_tot(r,14):.2f}</td><td>${_tot(r,15):.2f}</td></tr>"
     html += "</table><br>"
     if rows:
         html += '<button formaction="/liquidacion/excel" formmethod="POST" style="padding:12px;background:#0f766e;color:#fff;border:none;border-radius:8px;cursor:pointer">BAJAR EXCEL (solo tildadas)</button> &nbsp; '
@@ -469,6 +602,10 @@ def liquidacion_excel():
     con.close()
     if sels:
         rows = [r for r in rows if str(r[0]) in sels]
+    # cat-liquidacion-mensual: filtrar excel por mes si viene
+    _mes_ex = (_rq.form.get("mes") or _rq.args.get("mes") or "")
+    if _mes_ex:
+        rows = [r for r in rows if _mes_de_fecha(r[1] if len(r)>1 else "") == _mes_ex]
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["ID","Fecha","DNI","Nombre","Matricula","Fecha_Prescripcion","Troquel1","Prod1","Cant1","Precio1","Troquel2","Prod2","Cant2","Precio2","Total","Comercio","Afiliado","Cobertura"])
@@ -479,6 +616,9 @@ def liquidacion_excel():
 
 @app.route("/liquidacion/pdf", methods=["GET","POST"])
 def liquidacion_pdf():
+    # cat-fix-mes-liq: definir _mes_liq siempre al inicio
+    from flask import request as _rq2_fix
+    _mes_liq = (_rq2_fix.form.get("mes") or _rq2_fix.args.get("mes") or _mes_anterior_str()).strip() if "_mes_anterior_str" in dir() else (_rq2_fix.form.get("mes") or "11-2026")
     if not _check_farmacia():
         return redirect("/")
     asegurar_columnas_liquidacion()
@@ -490,10 +630,18 @@ def liquidacion_pdf():
     rows = con.execute("SELECT * FROM autorizaciones WHERE (liquidada=0 OR liquidada IS NULL) AND (anulada=0 OR anulada IS NULL) ORDER BY numero").fetchall()
     if sels2:
         rows = [r for r in rows if str(r[0]) in sels2]
+    # cat-liquidacion-mensual: solo el mes de la liquidacion
+    rows = [r for r in rows if _mes_de_fecha(r[1] if len(r)>1 else "") == _mes_liq]
     if not rows:
         con.close()
-        return "No hay nada para liquidar. <a href='/liquidacion'>Volver</a>"
-    nro = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        return "No hay nada para liquidar. <a href='/consulta_recetas' style='margin-left:10px'>CONSULTA RECETAS</a> <a href='/liquidacion'>Volver</a>"
+    # definicion vieja anulada, ya esta arriba
+    # _mes_liq = (_rq2.form.get("mes") or _rq2.args.get("mes") or _mes_anterior_str()).strip()
+    # Seguridad: nunca liquidar mes actual por PDF
+    if _mes_liq == _mes_actual_str():
+        con.close()
+        return f"El mes {_mes_liq} todavia esta abierto, no se puede liquidar. <a href='/liquidacion'>Volver</a>"
+    nro = _mes_liq  # cat-liquidacion-mensual: nombre 11-2026
     fecha_liq = datetime.date.today().strftime("%d/%m/%Y")
     def _tot(r, idx):
         try: return float(r[idx] or 0)
@@ -504,10 +652,10 @@ def liquidacion_pdf():
         con.execute("UPDATE autorizaciones SET liquidada=1, nro_liquidacion=?, fecha_liquidacion=? WHERE numero=?", (nro, fecha_liq, r[0]))
     con.commit()
     con.close()
-    html = f"<h1>LIQUIDACION Nro {nro} - Fecha {fecha_liq}</h1><p>Total recetas: {len(rows)} | Total: ${total:.2f} | Comercio: ${total_com:.2f}</p>"
-    html += "<table border=1 cellpadding=8><tr><th>Nro</th><th>Fecha</th><th>DNI</th><th>Nombre</th><th>Troquel1</th><th>Troquel2</th><th>Total</th><th>Comercio</th></tr>"
+    html = f"<h1>LIQUIDACION {nro} - Fecha {fecha_liq}</h1><p>Total recetas: {len(rows)} | Total: ${total:.2f} | Comercio: ${total_com:.2f}</p>"
+    html += "<table border=1 cellpadding=8><tr><th>Nro</th><th>Fecha</th><th>DNI</th><th>Nombre</th><th>Troquel1</th><th>Cant1</th><th>Troquel2</th><th>Cant2</th><th>Total</th><th>Comercio</th></tr>"
     for r in rows:
-        html += f"<tr><td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td>{r[6] if len(r)>6 else ''}</td><td>{r[10] if len(r)>10 else ''}</td><td>${_tot(r,14):.2f}</td><td>${_tot(r,15):.2f}</td></tr>"
+        html += f"<tr><td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td>{r[6] if len(r)>6 else ''}</td><td>{r[8] if len(r)>8 else ''}</td><td>{r[10] if len(r)>10 else ''}</td><td>{r[12] if (len(r)>12 and r[10]) else ''}</td><td>${_tot(r,14):.2f}</td><td>${_tot(r,15):.2f}</td></tr>"
     html += "</table><br><p><b>LIQUIDADO - No se puede volver a liquidar.</b></p><button onclick='window.print()'>IMPRIMIR / GUARDAR COMO PDF</button> <a href='/liquidacion'>Volver</a>"
     return html
 
@@ -648,7 +796,7 @@ def inyectar_navbar(resp):
 </style><div class="navbar-andes"><!-- NAVBAR-V2 -->
 <span class="logo" style="display:inline-flex;align-items:center;gap:8px;background:#fff;padding:3px 10px 3px 4px;border-radius:20px;"><img src="/logo.png" style="height:30px;width:30px;object-fit:contain;border-radius:50%;"> <span style="color:#0f766e;font-weight:800;">Coqsa - Comercio</span></span> <span style="color:#fff;font-weight:700;">Validador</span>
 <a href="/autorizaciones">Farmacia / Autorizaciones</a>
-<a href="/autorizacion/buscar">Consultar Autorizacion</a><a href="/liquidacion">Liquidaciones</a>
+<a href="/autorizacion/buscar">Consultar Autorizacion</a><a href="/liquidacion">Liquidaciones</a> <a href="/consulta_recetas" style="margin-left:10px">Consulta Recetas</a>
 <a href="/liquidacion/historial">Historial Liquidadas</a>
 <!-- Salir duplicado sacado -->
 </div>""".encode("utf-8")
@@ -722,7 +870,7 @@ def _cat_rincon_usuario(resp):
             u = session.get("user") or session.get("usuario") or ""
             r = session.get("rol") or ("admin" if u == "admin" else "farmacia")
             n = session.get("nombre") or u
-            badge = f'<div style="position:fixed;top:8px;right:10px;z-index:9999;background:#0f766e;color:#fff;padding:6px 12px;border-radius:20px;font-size:13px;font-family:system-ui;box-shadow:0 2px 8px rgba(0,0,0,.2);">👤 {n} <span style="opacity:.8">({r})</span> &nbsp;<a href="/salir" style="color:#fff;font-weight:700;text-decoration:none;">Salir ✕</a></div>'
+            badge = f'<div style="position:fixed;top:8px;right:10px;z-index:999999;background:#0f766e;color:#fff;padding:6px 12px;border-radius:20px;font-size:13px;font-family:system-ui;box-shadow:0 2px 8px rgba(0,0,0,.2);">👤 {n} <span style="opacity:.8">({r})</span> &nbsp;<a href="/salir" style="color:#fff;font-weight:700;text-decoration:none;">Salir ✕</a></div>'
             html = resp.get_data(as_text=True)
             if "</body>" in html:
                 html = html.replace("</body>", badge + "</body>", 1)
@@ -891,6 +1039,200 @@ document.addEventListener("DOMContentLoaded", function(){
 
 
 # ===== CAT RUN AL FINAL - para que se registre TODO antes =====
+
+
+# cat-consulta-recetas-final
+@app.route("/consulta_recetas", methods=["GET", "POST"])
+def consulta_recetas():
+    from flask import request as _rq
+    from datetime import date
+    hoy = date.today()
+    _def_desde = f"{hoy.year}-{hoy.month-1:02d}-01" if hoy.month > 1 else f"{hoy.year-1}-12-01"
+    _def_hasta = hoy.isoformat()
+    desde = (_rq.form.get("desde") or _rq.args.get("desde") or _def_desde).strip()
+    hasta = (_rq.form.get("hasta") or _rq.args.get("hasta") or _def_hasta).strip()
+    def _norm(f):
+        f = f.strip()
+        if "/" in f:
+            d, m, a = f.split("/")
+            return f"{a}-{m.zfill(2)}-{d.zfill(2)}"
+        return f
+    try:
+        desde_n = _norm(desde); hasta_n = _norm(hasta)
+    except:
+        desde_n = _def_desde; hasta_n = _def_hasta
+    rows_val = []
+    rows_liq = []
+    busco = _rq.method == "POST" or bool(_rq.args.get("desde"))
+    total_val = total_val_com = total_liq = total_liq_com = 0
+    if busco:
+        c = get_db()
+        # Traer todo y filtrar en Python: soporta 2026-10-01, 01/10/2026, 01/10/2026 10:30
+        try:
+            rows_all = c.execute("SELECT * FROM autorizaciones ORDER BY fecha_venta DESC").fetchall()
+        except Exception as e:
+            print("ERROR consulta_recetas SELECT:", e)
+            rows_all = []
+        c.close()
+        print(f"CONSULTA DEBUG: total en tabla={len(rows_all)} desde={desde_n} hasta={hasta_n}")
+        if rows_all:
+            try:
+                print("CONSULTA DEBUG ejemplo keys:", list(rows_all[0].keys()) if hasattr(rows_all[0], "keys") else rows_all[0][:5])
+                print("CONSULTA DEBUG ejemplo fecha:", rows_all[0][1] if len(rows_all[0])>1 else "?")
+            except Exception as e:
+                print("DEBUG error:", e)
+        def _parse_fecha(v):
+            import re
+            s = str(v or "").strip()
+            if not s:
+                return ""
+            # 2026-10-01 o 2026-10-01 10:30:00
+            mm = re.match(r"(\d{4})-(\d{2})-(\d{2})", s)
+            if mm:
+                return f"{mm.group(1)}-{mm.group(2)}-{mm.group(3)}"
+            # 01/10/2026 o 01-10-2026
+            mm = re.match(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", s)
+            if mm:
+                d, mo, a = mm.groups()
+                return f"{a}-{mo.zfill(2)}-{d.zfill(2)}"
+            return s[:10]
+        rows = []
+        for r in rows_all:
+            try:
+                f_raw = r["fecha_venta"] if hasattr(r, "keys") and "fecha_venta" in r.keys() else r[1]
+            except:
+                f_raw = r[1] if len(r) > 1 else ""
+            f_norm = _parse_fecha(f_raw)
+            if desde_n <= f_norm <= hasta_n:
+                rows.append(r)
+        # Ordenar por Nro Autorizacion mas nuevo a mas viejo
+        def _num_aut(r):
+            try:
+                v = r["numero"] if hasattr(r, "keys") and "numero" in r.keys() else r[0]
+                return int(str(v or 0).strip())
+            except:
+                try:
+                    return int(float(str(v or 0)))
+                except:
+                    return 0
+        rows.sort(key=_num_aut, reverse=True)
+        print(f"CONSULTA DEBUG: filtradas={len(rows)}")
+        def _get(r, nombre, idx=None):
+            try:
+                if hasattr(r, "keys") and nombre in r.keys():
+                    return r[nombre]
+            except:
+                pass
+            if idx is not None and len(r) > idx:
+                return r[idx]
+            return ""
+        def _es_liq(r):
+            v = _get(r, "liquidada")
+            if str(v).strip() in ("1", "True", "true", "SI", "Si", "si"):
+                return True
+            nro = str(_get(r, "nro_liquidacion") or "").strip()
+            if nro and nro not in ("0", "None", ""):
+                return True
+            # Si tiene fecha_liquidacion, tambien es liquidada
+            fl = str(_get(r, "fecha_liquidacion") or "").strip()
+            if fl and fl not in ("None", ""):
+                return True
+            return False
+        for r in rows:
+            if _es_liq(r):
+                rows_liq.append(r)
+            else:
+                rows_val.append(r)
+        def _tot(r, nombre, idx):
+            try:
+                return float(_get(r, nombre, idx) or 0)
+            except:
+                return 0
+        total_val = sum([_tot(r, "total", 14) for r in rows_val])
+        total_val_com = sum([_tot(r, "a_cobrar", 15) for r in rows_val])
+        total_liq = sum([_tot(r, "total", 14) for r in rows_liq])
+        total_liq_com = sum([_tot(r, "a_cobrar", 15) for r in rows_liq])
+    def _fila(r, mostrar_liq=False):
+        def _g(nombre, idx=None):
+            try:
+                if hasattr(r, "keys") and nombre in r.keys():
+                    v = r[nombre]
+                    return "" if v is None else v
+            except:
+                pass
+            if idx is not None and len(r) > idx:
+                return r[idx] or ""
+            return ""
+        def _estado(r):
+            anul = str(_g("anulada", 21) or "").strip()
+            if anul in ("1", "True", "true", "SI", "Si"):
+                return "ANULADA"
+            liq = str(_g("liquidada", 18) or "").strip()
+            nro_liq = str(_g("nro_liquidacion", 19) or "").strip()
+            if liq in ("1", "True", "true", "SI") or (nro_liq and nro_liq not in ("0", "None", "")):
+                return "LIQUIDADA"
+            return "VALIDADA"
+        fecha = _g("fecha_venta", 1)
+        obra = _g("cobertura", 17)
+        afiliado = _g("nombre", 3)
+        dni = _g("dni", 2)
+        med1 = _g("prod1", 7)
+        med2 = _g("prod2", 11)
+        med = med1 if not med2 else f"{med1} + {med2}"
+        cant1 = _g("cant1", 8)
+        cant2 = _g("cant2", 12)
+        receta = _g("numero", 0)
+        try:
+            total = float(_g("total", 14) or 0)
+        except:
+            total = 0
+        try:
+            cobrar = float(_g("comercio", 15) or 0)
+        except:
+            cobrar = 0
+        est = _estado(r)
+        color = "background:#d4edda" if est == "VALIDADA" else ("background:#cce5ff" if est == "LIQUIDADA" else "background:#f8d7da")
+        return f"<tr><td><b>{receta}</b></td><td>{fecha}</td><td>{obra}</td><td>{afiliado}</td><td>{dni}</td><td>{med}</td><td>{cant1}</td><td>{cant2}</td><td>${total:.2f}</td><td>${cobrar:.2f}</td><td style='{color}'><b>{est}</b></td></tr>"
+    html = f"""
+    <h1>CONSULTA DE RECETAS</h1>
+    <p><b>Validadas</b> = listas para liquidar. <b>Liquidadas</b> = ya presentadas.</p>
+    <form method="POST" style="margin:15px 0; padding:15px; background:#f5f5f5; border-radius:8px">
+      <label><b>Fecha desde:</b> <input type="date" name="desde" value="{desde_n}" required></label>
+      <label style="margin-left:15px"><b>Fecha hasta:</b> <input type="date" name="hasta" value="{hasta_n}" required></label>
+      <button type="submit" style="margin-left:15px; padding:8px 20px; background:#1e7e34; color:white; border:none; border-radius:5px">CONSULTAR</button>
+      <a href="/" style="margin-left:10px">Volver</a>
+    </form>
+    """
+    if busco:
+        # Una sola grilla, todas juntas, ordenadas por Nro Autorizacion desc
+        total_gral = sum([float((r["total"] if hasattr(r, "keys") and "total" in r.keys() else r[14]) or 0) for r in rows]) if rows else 0
+        total_com = sum([float((r["comercio"] if hasattr(r, "keys") and "comercio" in r.keys() else r[15]) or 0) for r in rows]) if rows else 0
+        # Contar estados
+        def _es_liq2(r):
+            try:
+                v = r["liquidada"] if hasattr(r, "keys") and "liquidada" in r.keys() else r[18]
+            except:
+                v = ""
+            return str(v).strip() in ("1", "True", "true", "SI")
+        def _es_anul2(r):
+            try:
+                v = r["anulada"] if hasattr(r, "keys") and "anulada" in r.keys() else r[21]
+            except:
+                v = ""
+            return str(v).strip() in ("1", "True", "true", "SI")
+        c_val = sum(1 for r in rows if not _es_liq2(r) and not _es_anul2(r))
+        c_liq = sum(1 for r in rows if _es_liq2(r))
+        c_anul = sum(1 for r in rows if _es_anul2(r))
+        html += f"<h2>RECETAS ({len(rows)}) - Validadas: {c_val} | Liquidadas: {c_liq} | Anuladas: {c_anul}</h2><p>Total: ${total_gral:.2f} | A cobrar Comercio: ${total_com:.2f} | {desde_n} al {hasta_n}</p>"
+        html += "<table border='1' cellpadding='5' style='border-collapse:collapse; width:100%'><tr><th>Nro Autorizacion</th><th>Fecha</th><th>Obra Social</th><th>Afiliado</th><th>DNI</th><th>Medicamento</th><th>Cant 1</th><th>Cant 2</th><th>Total</th><th>A Cobrar</th><th>Estado</th></tr>"
+        for r in rows:
+            html += _fila(r, False)
+        if not rows:
+            html += "<tr><td colspan='11'>Sin recetas en ese periodo</td></tr>"
+        html += "</table>"
+    return html
+
+
 if __name__=="__main__":
     init_db()
     app.run(debug=True, port=5000)
