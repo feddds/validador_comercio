@@ -43,6 +43,7 @@ if DATA_DIR == "/data" and not __import__("os").path.exists(DB) and __import__("
 API_URL = "http://didiosistemas.com.ar:8099/medicamentos"
 
 LABS_NOMBRES = ["microsules", "fabra", "vannier", "denver"]
+LABS_BLOQUEADOS = ["grune"]  # CAT: Vannier-Grune NO pasa aunque Vannier si
 LABS_CODIGOS = {312}  # Denver = 312, agregamos Fabra/Vannier/Microsules cuando me pases sus codigos
 
 USUARIOS = {"admin": "admin123", "farmacia": "farmacia123"}
@@ -96,6 +97,9 @@ def normalizar(s):
 
 def lab_permitido(laboratorio, cod_lab):
     lab = normalizar(laboratorio)
+    # CAT EXCEPCION: bloqueo primero, antes de la regla general
+    if any(x in lab for x in LABS_BLOQUEADOS):
+        return False
     if any(x in lab for x in LABS_NOMBRES):
         return True
     try:
