@@ -53,6 +53,29 @@ def get_db():
     c.row_factory = sqlite3.Row
     return c
 
+
+def _migrar_columnas():
+    """Agrega columnas que falten sin borrar datos - para Render con base vieja"""
+    try:
+        c = get_db()
+        cols = [r[1] for r in c.execute("PRAGMA table_info(autorizaciones)").fetchall()]
+        nuevas = {
+            "farmacia": "TEXT DEFAULT ''",
+            "liquidada": "INTEGER DEFAULT 0",
+            "nro_liquidacion": "TEXT DEFAULT ''",
+            "fecha_liquidacion": "TEXT DEFAULT ''",
+            "anulada": "INTEGER DEFAULT 0",
+            "fecha_anulacion": "TEXT DEFAULT ''",
+            "motivo_anulacion": "TEXT DEFAULT ''",
+        }
+        for col, tipo in nuevas.items():
+            if col not in cols:
+                c.execute(f"ALTER TABLE autorizaciones ADD COLUMN {col} {tipo}")
+                print(f"MIGRACION: agregada columna {col}")
+        c.commit()
+    except Exception as e:
+        print("MIGRACION ERROR:", e)
+
 def init_db():
     c = get_db()
     c.execute("""CREATE TABLE IF NOT EXISTS afiliados
@@ -74,7 +97,8 @@ def init_db():
     if "farmacia" not in cols_aut:
         c.execute("ALTER TABLE autorizaciones ADD COLUMN farmacia TEXT DEFAULT ''")
         print("🐱 CAT: columna farmacia agregada en Render")
-    c.commit(); c.close()
+    c.commit()
+    _migrar_columnas(); c.close()
 
 
 def _cat_migrar_farmacia():
