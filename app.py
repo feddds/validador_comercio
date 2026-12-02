@@ -6,6 +6,14 @@ import pandas as pd
 
 app = Flask(__name__)
 
+# Init al importar para que funcione con gunicorn en Render
+try:
+    with app.app_context():
+        init_db()
+    print('INIT_DB OK en import')
+except Exception as e:
+    print('INIT_DB ERROR en import:', e)
+
 # ===== PARCHE 11 ESTILO - inyecta CSS en TODAS las paginas =====
 @app.after_request
 def inyectar_estilo_todas(resp):
