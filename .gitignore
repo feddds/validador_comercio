@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+validador.db
+*.pdf
+*.bak*
+*.backup*
+cat_*.py
+parche_*.py
+app (copia)*.txt
+app.py.backup*
+COMO_TRABAJAMOS.txt
