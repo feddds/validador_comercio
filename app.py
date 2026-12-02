@@ -244,6 +244,16 @@ def admin():
     return render_template_string(ADMIN_HTML, afiliados=afiliados)
 
 # ---------- FARMACIA: AUTORIZACIONES ----------
+def fmt_arg(v):
+    try:
+        v=float(v)
+    except:
+        v=0
+    s=f"{v:,.2f}"
+    return s.replace(",","X").replace(".",",").replace("X",".")
+
+app.jinja_env.filters['fmt_arg']=fmt_arg
+
 def _parse_precio_arg(v):
     """API ya viene en pesos, NUNCA dividir por 100."""
     if v is None or v == "":
@@ -350,11 +360,11 @@ def pdf(numero):
     pdf.ln(4)
     for i in (1,2):
         if a[f'troquel{i}']:
-            pdf.cell(0,8,f"Troquel {i}: {a[f'troquel{i}']} - {a[f'prod{i}']} x {a[f'cant{i}']} - Precio unit: ${a[f'precio{i}']:.2f}",ln=True)
+            pdf.cell(0,8,f"Troquel {i}: {a[f'troquel{i}']} - {a[f'prod{i}']} x {a[f'cant{i}']} - Precio unit: ${fmt_arg(a[f'precio{i}'])}",ln=True)
     pdf.ln(4); pdf.set_font("Arial","B",12)
-    pdf.cell(0,8,f"Total Precio: ${a['total']:.2f}",ln=True)
-    pdf.cell(0,8,f"Comercio ({a['cobertura']}%): ${a['comercio']:.2f}",ln=True)
-    pdf.cell(0,8,f"Afiliado: ${a['afiliado']:.2f}",ln=True)
+    pdf.cell(0,8,f"Total Precio: ${fmt_arg(a['total'])}",ln=True)
+    pdf.cell(0,8,f"Comercio ({a['cobertura']}%): ${fmt_arg(a['comercio'])}",ln=True)
+    pdf.cell(0,8,f"Afiliado: ${fmt_arg(a['afiliado'])}",ln=True)
     path=f"autorizacion_{numero:06d}.pdf"; pdf.output(path)
     return send_file(path, as_attachment=True)
 
@@ -424,13 +434,13 @@ header, .topbar, nav, .navbar { z-index: 1 !important; }
       {% for it in resultado['items'] %}
       <div style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #e2e8f0;font-size:14px">
         <span>{{it.troquel}} - {{it.prod}} ({{it.lab}}) x {{it.cant}}</span>
-        <b>${{'%.2f'|format(it.subtotal)}}</b>
+        <b>${{it.subtotal|fmt_arg}}</b>
       </div>
       {% endfor %}
       <div style="margin-top:14px;background:#f8fafc;border-radius:12px;padding:12px 14px;font-size:15px;line-height:1.8">
-        <div style="display:flex;justify-content:space-between"><span><b>Total Precio:</b></span><b>${{'%.2f'|format(resultado.total)}}</b></div>
-        <div style="display:flex;justify-content:space-between"><span>Cubre Comercio:</span><span>${{'%.2f'|format(resultado.comercio)}}</span></div>
-        <div style="display:flex;justify-content:space-between;border-top:1px solid #e2e8f0;margin-top:6px;padding-top:6px"><span><b>Paga afiliado:</b></span><b style="color:#16a34a;font-size:18px">${{'%.2f'|format(resultado.paga)}}</b></div>
+        <div style="display:flex;justify-content:space-between"><span><b>Total Precio:</b></span><b>${{resultado.total|fmt_arg}}</b></div>
+        <div style="display:flex;justify-content:space-between"><span>Cubre Comercio:</span><span>${{resultado.comercio|fmt_arg}}</span></div>
+        <div style="display:flex;justify-content:space-between;border-top:1px solid #e2e8f0;margin-top:6px;padding-top:6px"><span><b>Paga afiliado:</b></span><b style="color:#16a34a;font-size:18px">${{resultado.paga|fmt_arg}}</b></div>
       </div>
       <div style="display:flex;gap:10px;margin-top:18px">
         <a href='/pdf/{{resultado.numero}}' style="flex:1;text-align:center;background:#16a34a;color:#fff;padding:12px;border-radius:10px;text-decoration:none;font-weight:700">📄 Descargar PDF</a>
@@ -615,7 +625,7 @@ def liquidacion():
     # Guardamos mes_sel para el form de PDF/Excel via hidden input mas abajo - lo metemos en html
     try: total = sum([_tot(r, 14) for r in rows]); total_com = sum([_tot(r, 15) for r in rows])
     except: total = sum([float(r[14] or 0) for r in rows]); total_com = sum([float(r[15] or 0) for r in rows])
-    html = f"<h1>LIQUIDACION - Pendientes</h1><p><b>Liquidacion: {_mes_sel}</b></p>{_aviso}{_selector}<p><b>{len(rows)} recetas pendientes</b> | Total: ${total:.2f} | A cobrar Comercio: ${total_com:.2f}</p><p style='color:red'><b>Destilda las que se PERDIERON o tienen DEFECTO DE AUDITORIA (ej: sin troquel fisico). Esas NO se liquidan y quedan pendientes.</b></p>"
+    html = f"<h1>LIQUIDACION - Pendientes</h1><p><b>Liquidacion: {_mes_sel}</b></p>{_aviso}{_selector}<p><b>{len(rows)} recetas pendientes</b> | Total: ${fmt_arg(total)} | A cobrar Comercio: ${fmt_arg(total_com)}</p><p style='color:red'><b>Destilda las que se PERDIERON o tienen DEFECTO DE AUDITORIA (ej: sin troquel fisico). Esas NO se liquidan y quedan pendientes.</b></p>"
     html += '<form method="POST" action="/liquidacion/pdf" id="formLiq">'
     html += f"<input type='hidden' name='mes' value='{_mes_sel}'>"
     html += "<table border=1 cellpadding=8><tr><th><input type='checkbox' id='todos' checked onclick='document.querySelectorAll(\".chk\").forEach(c=>c.checked=this.checked)'> TODO</th><th>Nro</th><th>Fecha</th><th>DNI</th><th>Nombre</th><th>Troquel 1</th><th>Cant 1</th><th>Troquel 2</th><th>Cant 2</th><th>Total</th><th>Comercio</th></tr>"
@@ -691,7 +701,7 @@ def liquidacion_pdf():
         con.execute("UPDATE autorizaciones SET liquidada=1, nro_liquidacion=?, fecha_liquidacion=? WHERE numero=?", (nro, fecha_liq, r[0]))
     con.commit()
     con.close()
-    html = f"<h1>LIQUIDACION {nro} - Fecha {fecha_liq}</h1><p>Total recetas: {len(rows)} | Total: ${total:.2f} | Comercio: ${total_com:.2f}</p>"
+    html = f"<h1>LIQUIDACION {nro} - Fecha {fecha_liq}</h1><p>Total recetas: {len(rows)} | Total: ${fmt_arg(total)} | Comercio: ${fmt_arg(total_com)}</p>"
     html += "<table border=1 cellpadding=8><tr><th>Nro</th><th>Fecha</th><th>DNI</th><th>Nombre</th><th>Troquel1</th><th>Cant1</th><th>Troquel2</th><th>Cant2</th><th>Total</th><th>Comercio</th></tr>"
     for r in rows:
         html += f"<tr><td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td>{r[6] if len(r)>6 else ''}</td><td>{r[8] if len(r)>8 else ''}</td><td>{r[10] if len(r)>10 else ''}</td><td>{r[12] if (len(r)>12 and r[10]) else ''}</td><td>${_tot(r,14):.2f}</td><td>${_tot(r,15):.2f}</td></tr>"
@@ -718,7 +728,7 @@ def liquidacion_historial():
             tot = float(r[14] or 0); com = float(r[15] or 0)
         except:
             nro_liq=""; fec_liq=""; tot=0; com=0
-        html += f"<tr><td>{r[0]}</td><td>{nro_liq}</td><td>{fec_liq}</td><td>{r[2]}</td><td>{r[3]}</td><td>${tot:.2f}</td><td>${com:.2f}</td></tr>"
+        html += f"<tr><td>{r[0]}</td><td>{nro_liq}</td><td>{fec_liq}</td><td>{r[2]}</td><td>{r[3]}</td><td>${fmt_arg(tot)}</td><td>${fmt_arg(com)}</td></tr>"
     html += "</table><br><a href='/liquidacion'>Volver a Pendientes</a>"
     return html
 
@@ -1231,7 +1241,7 @@ def consulta_recetas():
             cobrar = 0
         est = _estado(r)
         color = "background:#d4edda" if est == "VALIDADA" else ("background:#cce5ff" if est == "LIQUIDADA" else "background:#f8d7da")
-        return f"<tr><td><b>{receta}</b></td><td>{fecha}</td><td>{obra}</td><td>{afiliado}</td><td>{dni}</td><td>{med}</td><td>{cant1}</td><td>{cant2}</td><td>${total:.2f}</td><td>${cobrar:.2f}</td><td style='{color}'><b>{est}</b></td></tr>"
+        return f"<tr><td><b>{receta}</b></td><td>{fecha}</td><td>{obra}</td><td>{afiliado}</td><td>{dni}</td><td>{med}</td><td>{cant1}</td><td>{cant2}</td><td>${fmt_arg(total)}</td><td>${fmt_arg(cobrar)}</td><td style='{color}'><b>{est}</b></td></tr>"
     html = f"""
     <h1>CONSULTA DE RECETAS</h1>
     <p><b>Validadas</b> = listas para liquidar. <b>Liquidadas</b> = ya presentadas.</p>
@@ -1262,7 +1272,7 @@ def consulta_recetas():
         c_val = sum(1 for r in rows if not _es_liq2(r) and not _es_anul2(r))
         c_liq = sum(1 for r in rows if _es_liq2(r))
         c_anul = sum(1 for r in rows if _es_anul2(r))
-        html += f"<h2>RECETAS ({len(rows)}) - Validadas: {c_val} | Liquidadas: {c_liq} | Anuladas: {c_anul}</h2><p>Total: ${total_gral:.2f} | A cobrar Comercio: ${total_com:.2f} | {desde_n} al {hasta_n}</p>"
+        html += f"<h2>RECETAS ({len(rows)}) - Validadas: {c_val} | Liquidadas: {c_liq} | Anuladas: {c_anul}</h2><p>Total: ${fmt_arg(total_gral)} | A cobrar Comercio: ${fmt_arg(total_com)} | {desde_n} al {hasta_n}</p>"
         html += "<table border='1' cellpadding='5' style='border-collapse:collapse; width:100%'><tr><th>Nro Autorizacion</th><th>Fecha</th><th>Obra Social</th><th>Afiliado</th><th>DNI</th><th>Medicamento</th><th>Cant 1</th><th>Cant 2</th><th>Total</th><th>A Cobrar</th><th>Estado</th></tr>"
         for r in rows:
             html += _fila(r, False)
