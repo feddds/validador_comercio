@@ -1,3 +1,28 @@
+
+# --- BLOQUEO POR COMPOSICION_ID ---
+_comp_cache = {}
+def _get_composicion_id(troquel):
+    if not troquel: return None
+    troquel = str(troquel).strip()
+    if troquel in _comp_cache: return _comp_cache[troquel]
+    cid = None
+    try:
+        m = buscar_medicamento(troquel)
+        if m:
+            cid = m.get("composicion_id") or m.get("composicionId")
+            if cid is not None: cid = int(cid)
+    except Exception as e:
+        print("ERR comp", troquel, e)
+    _comp_cache[troquel] = cid
+    return cid
+
+def _get_composicion_desc(troquel):
+    try:
+        m = buscar_medicamento(str(troquel).strip())
+        if m: return m.get("composicion_descripcion") or m.get("composicion_descripcion".upper()) or ""
+    except: pass
+    return ""
+
 import sqlite3, re, unicodedata, requests, os
 from datetime import datetime, date, timedelta
 from flask import Flask, request, render_template_string, redirect, session, send_file, flash
@@ -1284,7 +1309,7 @@ def consulta_recetas():
 
 if __name__=="__main__":
     init_db()
-    app.run(debug=True, port=5000)
+    app.run(debug=False, port=5000)
 
 # Init al importar para que funcione con gunicorn en Render - AL FINAL
 try:
