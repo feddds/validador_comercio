@@ -286,5 +286,111 @@ app.wsgi_app = _cat_wsgi_perm
 print("CAT PERMANENTE ✅")
 # --- fin CAT PERMANENTE ---
 
+
+# ---------- CAT CONFIRMACION - Presupuesto antes de validar ----------
+# Flujo: 1er POST = presupuesto (sin INSERT, sin guardar rechazo)
+#        2do POST con confirmar=1 = pasa a controles + app.py que hace INSERT
+import re as _re_conf
+_orig_conf_autorizaciones = app.view_functions.get("autorizaciones")
+def _cat_conf_autorizaciones():
+    if request.method != "POST":
+        return _orig_conf_autorizaciones()
+    # Ya confirmo, dejar pasar a controles + app.py
+    if request.form.get("confirmar") == "1":
+        return _orig_conf_autorizaciones()
+    # 1er POST: calcular presupuesto
+    def _fmt_conf(v):
+        try: return f"{float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        except: return "0,00"
+    dni = _re_conf.sub(r"\\D", "", request.form.get("dni", ""))
+    matricula = (request.form.get("matricula", "") or "").strip()
+    fecha_pres_str = request.form.get("fecha_prescripcion", "")
+    try: fecha_pres = app_mod.parse_fecha_ddmmaaaa(fecha_pres_str)
+    except Exception:
+        try: fecha_pres = datetime.datetime.strptime(str(fecha_pres_str).strip(), "%Y-%m-%d").date()
+        except Exception: fecha_pres = None
+    hoy = datetime.date.today()
+    error = None
+    cc = get_db()
+    try: af = cc.execute("SELECT * FROM afiliados WHERE documento=? AND estado=1", (dni,)).fetchone()
+    finally: cc.close()
+    if not af:
+        error = "Afiliado no encontrado"
+    elif not matricula.isdigit():
+        error = "Matricula debe ser numerica"
+    elif not fecha_pres:
+        error = "Fecha de prescripcion invalida. Usa DDMMAAAA, ej: 24112026"
+    elif fecha_pres > hoy:
+        error = "Fecha de prescripcion posterior a la fecha de venta"
+    elif (hoy - fecha_pres).days > 30:
+        error = "Receta vencida"
+    else:
+        items = []
+        total = 0
+        for i in (1, 2):
+            troq = (request.form.get(f"troquel{i}", "") or "").strip()
+            if not troq: continue
+            try: cant = int(request.form.get(f"cant{i}", "1") or 1)
+            except: cant = 0
+            if cant not in (1, 2):
+                error = f"Troquel {i}: cantidad debe ser 1 o 2"; break
+            med = None
+            try: med = app_mod.buscar_medicamento(troq)
+            except: med = None
+            if not med:
+                error = f"Troquel {i} ({troq}): no encontrado en API"; break
+            try:
+                if not app_mod.lab_permitido(med.get("laboratorio", ""), med.get("cod_laboratorio")):
+                    error = f"Troquel {i}: Laboratorio no autorizado ({med.get('laboratorio')})"; break
+            except: pass
+            try: precio = float(app_mod._parse_precio_arg(med.get("precio", "0")))
+            except: precio = 0
+            subtotal = precio * cant
+            total += subtotal
+            items.append({"troquel": troq, "prod": med.get("producto"), "cant": cant, "precio": precio, "subtotal": subtotal})
+        if not error:
+            if not items:
+                error = "Ingresa al menos Troquel 1"
+            else:
+                # Controles ANTES de prometer monto, sin guardar rechazo
+                try:
+                    ok, motivo = _cat_controles_validar(dni, items, session.get("user", ""))
+                    if not ok:
+                        return f"<h2 style='color:#dc2626'>{motivo}</h2><p>DNI: {dni} - {af['nombre']}</p><p>Esta autorizacion NO se guardo.</p><a href='/autorizaciones'>Volver a Farmacia</a>"
+                except Exception as e:
+                    print("CAT CONFIRMACION error controles preview:", e)
+                cobertura = int(af["cobertura"])
+                comercio = round(total * cobertura / 100, 2)
+                paga = round(total - comercio, 2)
+                filas = ""
+                for it in items:
+                    filas += f"<tr><td>{it['troquel']} - {it['prod']}</td><td>{it['cant']}</td><td>${_fmt_conf(it['precio'])}</td><td>${_fmt_conf(it['subtotal'])}</td></tr>"
+                hiddens = ""
+                for k in ["dni", "matricula", "fecha_prescripcion", "troquel1", "cant1", "troquel2", "cant2"]:
+                    v = str(request.form.get(k, "")).replace('"', "&quot;")
+                    hiddens += f"<input type='hidden' name='{k}' value=\"{v}\">"
+                hiddens += "<input type='hidden' name='confirmar' value='1'>"
+                return f"""
+                <div style='max-width:650px;margin:20px auto;font-family:sans-serif'>
+                <h2 style='text-align:center'>Confirmar autorizacion</h2>
+                <p><b>Afiliado:</b> {af['nombre']} - DNI: {dni}</p>
+                <p><b>Matricula:</b> {matricula} - <b>Cobertura:</b> {cobertura}%</p>
+                <table border=1 cellpadding=10 style='width:100%;border-collapse:collapse'><tr><th>Medicamento</th><th>Cant</th><th>Precio</th><th>Subtotal</th></tr>{filas}</table>
+                <p>Total: <b>${_fmt_conf(total)}</b><br>Obra Social cubre: <b>${_fmt_conf(comercio)}</b></p>
+                <div style='background:#fef9c3;padding:20px;border-radius:12px;text-align:center;border:2px solid #eab308'>
+                <h2 style='margin:0'>Lo suyo serian $ {_fmt_conf(paga)}</h2><p style='margin:8px 0 0'>¿Desea continuar?</p></div><br>
+                <form method='post' action='/autorizaciones' style='display:inline'>{hiddens}
+                <button style='padding:14px 28px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-weight:700;font-size:18px;cursor:pointer'>SI, AUTORIZAR</button></form>
+                <a href='/autorizaciones' style='display:inline-block;margin-left:12px;padding:14px 28px;background:#e5e7eb;color:#111;border-radius:10px;text-decoration:none;font-weight:700'>NO, VOLVER</a>
+                <p style='color:#666;font-size:13px'>Si dice que NO, no se guarda nada. No queda autorizacion ni anulacion.</p></div>"""
+    if error:
+        return f"<h2 style='color:red'>{error}</h2><p>DNI: {dni}</p><a href='/autorizaciones'>Volver a Farmacia</a>"
+    return _orig_conf_autorizaciones()
+
+if _orig_conf_autorizaciones:
+    app.view_functions["autorizaciones"] = _cat_conf_autorizaciones
+    print("CAT CONFIRMACION: /autorizaciones envuelto - presupuesto antes de validar")
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
