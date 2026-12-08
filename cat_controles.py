@@ -347,7 +347,7 @@ def _cat_conf_autorizaciones():
             except: precio = 0
             subtotal = precio * cant
             total += subtotal
-            items.append({"troquel": troq, "prod": med.get("producto"), "cant": cant, "precio": precio, "subtotal": subtotal})
+            items.append({"troquel": troq, "prod": med.get("producto"), "pres": med.get("presentacion", ""), "cant": cant, "precio": precio, "subtotal": subtotal})
         if not error:
             if not items:
                 error = "Ingresa al menos Troquel 1"
@@ -390,6 +390,215 @@ def _cat_conf_autorizaciones():
 if _orig_conf_autorizaciones:
     app.view_functions["autorizaciones"] = _cat_conf_autorizaciones
     print("CAT CONFIRMACION: /autorizaciones envuelto - presupuesto antes de validar")
+
+
+
+# ---------- CAT PRESENTACION - Mostrar "10 mg comp.x 30" en validacion + PDF ----------
+import re as _re_pres
+def _cat_pres_de_troquel(troq):
+    try:
+        med = app_mod.buscar_medicamento(str(troq).strip())
+        if med: return (med.get("presentacion") or "").strip()
+    except Exception as e:
+        print("CAT PRESENTACION error:", e)
+    return ""
+
+# 3a. Validacion (popup verde): inyectar presentacion en el HTML de /autorizaciones
+@app.after_request
+def _cat_pres_after(resp):
+    try:
+        if request.path == "/autorizaciones" and resp.content_type and "text/html" in resp.content_type:
+            html = resp.get_data(as_text=True)
+            if "Autorización Nro" in html or "Autorizacion Nro" in html:
+                # Busca patrones tipo: 5296113 - ANEXA (Microsules Arg.) x 1
+                def _rep(m):
+                    troq = m.group(1); prod = m.group(2); resto = m.group(3)
+                    pres = _cat_pres_de_troquel(troq)
+                    if pres and pres not in html:
+                        return f"{troq} - {prod} - {pres} {resto}"
+                    return m.group(0)
+                html2 = _re_pres.sub(r"(\d{5,}) - ([^(]+?) \((.*?)\)", _rep, html)
+                # El popup usa otro formato: "5296113 - ANEXA (Microsules Arg.) x 1" ya lo cubre el regex
+                # Si cambio algo, reemplazar
+                if html2 != html:
+                    resp.set_data(html2)
+    except Exception as e:
+        print("CAT PRESENTACION after_request:", e)
+    return resp
+
+# 3b. PDF: envolver /pdf para regenerar con presentacion
+_orig_pdf_pres = app.view_functions.get("pdf")
+def _cat_pdf_con_presentacion(numero):
+    try:
+        cc = get_db()
+        a = cc.execute("SELECT * FROM autorizaciones WHERE numero=?", (numero,)).fetchone()
+        cc.close()
+        if not a:
+            return _orig_pdf_pres(numero)
+        # Generar PDF igual que app.py pero con presentacion
+        from fpdf import FPDF
+        import os
+        pres1 = _cat_pres_de_troquel(a["troquel1"]) if a["troquel1"] else ""
+        pres2 = _cat_pres_de_troquel(a["troquel2"]) if a["troquel2"] else ""
+        def _fmt(v):
+            try: return f"{float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            except: return "0,00"
+        pdf = FPDF(); pdf.add_page()
+        _logo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "logo.png")
+        try:
+            if os.path.exists(_logo): pdf.image(_logo, x=10, y=8, w=42)
+        except: pass
+        pdf.set_y(32); pdf.set_font("Arial", "B", 16)
+        pdf.cell(0, 10, "VALIDADOR COMERCIO - AUTORIZACION", ln=True, align="C")
+        pdf.set_font("Arial", "", 11)
+        pdf.cell(0, 8, f"Autorizacion Nro: {a['numero']:06d}", ln=True)
+        pdf.cell(0, 8, f"Fecha Venta: {a['fecha_venta']}  |  Fecha Prescripcion: {a['fecha_prescripcion']}", ln=True)
+        pdf.cell(0, 8, f"Afiliado: {a['nombre']} - DNI: {a['dni']}", ln=True)
+        pdf.cell(0, 8, f"Matricula Medico: {a['matricula']}  |  Cobertura: {a['cobertura']}%", ln=True)
+        pdf.ln(4)
+        for i in (1, 2):
+            if a[f"troquel{i}"]:
+                pres = pres1 if i == 1 else pres2
+                prod_txt = a[f'prod{i}']
+                if pres and pres not in prod_txt:
+                    prod_txt = f"{prod_txt} - {pres}"
+                linea = f"Troquel {i}: {a[f'troquel{i}']} - {prod_txt} x {a[f'cant{i}']} - Precio unit: ${_fmt(a[f'precio{i}'])}"
+                pdf.cell(0, 8, linea, ln=True)
+        pdf.ln(4); pdf.set_font("Arial", "B", 12)
+        pdf.cell(0, 8, f"Total Precio: ${_fmt(a['total'])}", ln=True)
+        pdf.cell(0, 8, f"Comercio ({a['cobertura']}%): ${_fmt(a['comercio'])}", ln=True)
+        pdf.cell(0, 8, f"Afiliado: ${_fmt(a['afiliado'])}", ln=True)
+        path = f"autorizacion_{numero:06d}.pdf"; pdf.output(path)
+        from flask import send_file
+        return send_file(path, as_attachment=True)
+    except Exception as e:
+        print("CAT PRESENTACION PDF error, uso original:", e)
+        return _orig_pdf_pres(numero)
+
+if _orig_pdf_pres:
+    app.view_functions["pdf"] = _cat_pdf_con_presentacion
+    print("CAT PRESENTACION: /pdf envuelto ✅")
+print("CAT PRESENTACION CARGADO ✅")
+
+
+
+# ---------- CAT PRESENTACION VALIDACION FIX ----------
+_orig_autorizaciones_pres = app.view_functions.get("autorizaciones")
+def _cat_autorizaciones_con_pres(*args, **kwargs):
+    resp = _orig_autorizaciones_pres(*args, **kwargs)
+    try:
+        # resp puede ser string, tuple o Response
+        html = None
+        is_resp_obj = False
+        if hasattr(resp, "get_data"):
+            html = resp.get_data(as_text=True)
+            is_resp_obj = True
+        elif isinstance(resp, str):
+            html = resp
+        elif isinstance(resp, tuple) and resp and isinstance(resp[0], str):
+            html = resp[0]
+        if html and ("Autorización Nro" in html or "Autorizacion Nro" in html):
+            import re as _re2
+            def _rep2(m):
+                troq = m.group(1).strip()
+                prod = m.group(2).strip()
+                lab = m.group(3).strip()
+                # Si ya tiene presentacion, no duplicar
+                if "comp." in prod or "mg" in prod or "ml" in prod:
+                    return m.group(0)
+                pres = _cat_pres_de_troquel(troq)
+                if not pres:
+                    return m.group(0)
+                return f"{troq} - {prod} - {pres} ({lab})"
+            # Patron: 5296113 - ANEXA (Microsules Arg.)
+            html2 = _re2.sub(r"(\d{5,})\s*-\s*([^(]+?)\s*\(([^)]+)\)", _rep2, html)
+            if html2 != html:
+                print(f"CAT PRESENTACION VALIDACION FIX: inyectado en popup ✅")
+                if is_resp_obj:
+                    resp.set_data(html2)
+                    return resp
+                elif isinstance(resp, tuple):
+                    return (html2,) + resp[1:]
+                else:
+                    return html2
+    except Exception as e:
+        print("CAT PRESENTACION VALIDACION FIX error:", e)
+    return resp
+
+if _orig_autorizaciones_pres:
+    app.view_functions["autorizaciones"] = _cat_autorizaciones_con_pres
+    print("CAT PRESENTACION VALIDACION FIX: /autorizaciones envuelto ✅")
+# ---------- FIN FIX ----------
+
+
+
+# ---------- CAT BUSCAR PRES DEFINITIVO ----------
+# Envolvemos buscar_medicamento para que producto ya venga con presentacion
+_orig_buscar_pres = app_mod.buscar_medicamento
+def _cat_buscar_con_pres(troq):
+    try:
+        med = _orig_buscar_pres(troq)
+        if isinstance(med, dict) and med.get("presentacion"):
+            prod = (med.get("producto") or "").strip()
+            pres = (med.get("presentacion") or "").strip()
+            # Si ya la tiene, no duplicar
+            if pres and pres not in prod:
+                med = dict(med)
+                med["producto"] = f"{prod} - {pres}"
+        return med
+    except Exception as e:
+        print("CAT BUSCAR PRES error:", e)
+        return _orig_buscar_pres(troq)
+
+app_mod.buscar_medicamento = _cat_buscar_con_pres
+# Tambien si app.py tiene su propio nombre
+try:
+    import app as _app_mod2
+    _app_mod2.buscar_medicamento = _cat_buscar_con_pres
+except Exception:
+    pass
+print("CAT BUSCAR PRES DEFINITIVO: buscar_medicamento envuelto ✅")
+# ---------- FIN DEFINITIVO ----------
+
+
+
+# ---------- CAT FECHA HOY - Fecha Prescripcion = hoy por defecto ----------
+@app.after_request
+def _cat_fecha_hoy_after(resp):
+    try:
+        if request.path == "/autorizaciones" and request.method == "GET" and resp.content_type and "text/html" in resp.content_type:
+            html = resp.get_data(as_text=True)
+            if "Fecha Prescripcion" in html and "CAT_FECHA_HOY_JS" not in html:
+                js = """
+<script id="CAT_FECHA_HOY_JS">
+// CAT_FECHA_HOY_JS
+document.addEventListener('DOMContentLoaded', function(){
+    var inp = document.querySelector('input[name="fecha_prescripcion"]');
+    if(!inp){
+        // Si app.py usa otro nombre, agarramos el primer date vacio del form
+        var dates = document.querySelectorAll('input[type="date"]');
+        if(dates.length > 0) inp = dates[0];
+    }
+    if(inp && !inp.value){
+        var hoy = new Date();
+        var y = hoy.getFullYear();
+        var m = String(hoy.getMonth()+1).padStart(2,'0');
+        var d = String(hoy.getDate()).padStart(2,'0');
+        inp.value = y + '-' + m + '-' + d;
+    }
+});
+</script>
+"""
+                if "</body>" in html:
+                    html = html.replace("</body>", js + "\n</body>")
+                else:
+                    html = html + js
+                resp.set_data(html)
+    except Exception as e:
+        print("CAT FECHA HOY error:", e)
+    return resp
+print("CAT FECHA HOY: Fecha Prescripcion = hoy ✅")
+# ---------- FIN CAT FECHA HOY ----------
 
 
 if __name__ == "__main__":
